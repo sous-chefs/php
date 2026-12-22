@@ -13,7 +13,7 @@ concurrency:
 
 jobs:
   lint-unit:
-    uses: sous-chefs/.github/.github/workflows/lint-unit.yml@v9.0.3
+    uses: sous-chefs/.github/.github/workflows/lint-unit.yml@v9.0.4
     with:
       gems: nokogiri
     permissions:
