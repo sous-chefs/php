@@ -79,3 +79,19 @@ More info: <https://www.php.net/manual/en/install.fpm.php>
      end
    end
    ```
+
+## Worker lifecycle and socket permissions
+
+Set `listen_mode` to an octal string such as `'0660'` for Unix sockets.
+Set `max_requests` to recycle workers after a request count, or zero for
+unlimited requests. The `ondemand` manager accepts `process_idle_timeout`
+as a positive duration. Only dynamic pools emit start and spare server settings.
+
+```ruby
+php_fpm_pool 'background' do
+  process_manager 'ondemand'
+  listen_mode '0660'
+  max_requests 500
+  process_idle_timeout '30s'
+end
+```

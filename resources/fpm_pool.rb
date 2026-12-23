@@ -31,6 +31,9 @@ property :group, String, default: lazy { php_fpm_group }
 property :listen, String, default: lazy { php_fpm_socket }
 property :listen_group, String, default: lazy { php_fpm_listen_group }
 property :listen_user, String, default: lazy { php_fpm_listen_user }
+property :listen_mode, String, regex: /\A0?[0-7]{3}\z/
+property :max_requests, Integer, callbacks: { 'must be nonnegative' => proc { |n| n >= 0 } }
+property :process_idle_timeout, String, regex: /\A[1-9]\d*[smhd]?\z/
 property :max_children, Integer, default: 5
 property :max_spare_servers, Integer, default: 3
 property :min_spare_servers, Integer, default: 1
@@ -51,6 +54,10 @@ property :directives, Hash, default: {}
 property :ext_dir, String, default: lazy { php_ext_dir }
 
 action :install do
+  if new_resource.process_idle_timeout && new_resource.process_manager != 'ondemand'
+    raise ArgumentError, 'process_idle_timeout requires the ondemand process manager'
+  end
+
   # Ensure the FPM package is installed, and the service is registered
   install_fpm_package
   register_fpm_service
@@ -80,6 +87,9 @@ action :install do
       fpm_pool_listen: new_resource.listen,
       fpm_pool_listen_user: new_resource.listen_user,
       fpm_pool_listen_group: new_resource.listen_group,
+      fpm_pool_listen_mode: new_resource.listen_mode,
+      fpm_pool_max_requests: new_resource.max_requests,
+      fpm_pool_process_idle_timeout: new_resource.process_idle_timeout,
       fpm_pool_manager: new_resource.process_manager,
       fpm_pool_max_children: new_resource.max_children,
       fpm_pool_start_servers: new_resource.start_servers,

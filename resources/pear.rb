@@ -20,13 +20,18 @@
 # limitations under the License.
 #
 
+require 'shellwords'
+
 unified_mode true
 provides :php_pear
 
 property :package_name, String, name_property: true
 property :version, [String, nil]
+property :package_archive, String, regex: %r{\A/}
 property :channel, String
 property :options, String
+property :answers, Array, default: [''], sensitive: true
+property :timeout, Integer, callbacks: { 'must be positive' => proc(&:positive?) }
 property :directives, Hash, default: {}
 property :zend_extensions, Array, default: []
 property :preferred_state, String, default: 'stable'
@@ -53,29 +58,19 @@ def expand_channel(channel)
 end
 
 def grep_for_version(stdout, package)
-  version = nil
-  stdout.split("\n").grep(/^#{package}\s/i).each do |m|
-    # XML_RPC          1.5.4    stable
-    # mongo   1.1.4/(1.1.4 stable) 1.1.4 MongoDB database driver
-    # Horde_Url -n/a-/(1.0.0beta1 beta)       Horde Url class
-    # Horde_Url 1.0.0beta1 (beta) 1.0.0beta1 Horde Url class
-    version = m.split(/\s+/)[1].strip
-    version = if version.split(%r{///}).first =~ /.\./
-                # 1.1.4/(1.1.4 stable)
-                version.split(%r{///}).first
-              else
-                # -n/a-/(1.0.0beta1 beta)
-                version.split(%r{/(.*)/\((.*)/}).last.split(/\s/).first
-              end
-  end
-  version
+  line = stdout.each_line.find { |row| row.match?(/^#{Regexp.escape(package)}\s/i) }
+  return unless line
+
+  # PEAR search may show the remote release before the installed one.
+  field = line.split[1]
+  return if field.nil? || field.start_with?('-n/a-')
+
+  field.split('/').first
 end
 
 load_current_value do |new_resource|
-  unless current_installed_version(new_resource).nil?
-    version(current_installed_version(new_resource))
-    Chef::Log.debug("Current version is #{version}") if version
-  end
+  installed = current_installed_version(new_resource)
+  version installed if installed
 end
 
 action :install do
@@ -110,11 +105,12 @@ action :reinstall do
 end
 
 action :upgrade do
-  if current_resource.version != candidate_version
+  target = new_resource.version || candidate_version
+  if current_resource.version != target
     orig_version = @current_resource.version || 'uninstalled'
-    description = "upgrade package #{new_resource.package_name} version from #{orig_version} to #{candidate_version}"
+    description = "upgrade package #{new_resource.package_name} version from #{orig_version} to #{target}"
     converge_by(description) do
-      upgrade_package(new_resource.package_name, candidate_version)
+      upgrade_package(new_resource.package_name, target)
     end
   end
 end
@@ -151,9 +147,9 @@ action_class do
   end
 
   def candidate_version
-    base_url = "https://#{new_resource.channel || new_resource.binary + '.php.net'}/"
+    base_url = "https://#{new_resource.channel || ::File.basename(new_resource.binary) + '.php.net'}/"
     package_version_url = "/rest/r/#{new_resource.package_name.downcase}/allreleases.xml"
-    # url = "https://#{new_resource.channel || new_resource.binary + '.php.net'}/rest/r/#{new_resource.package_name.downcase}/allreleases.xml"
+    # url = "https://#{new_resource.channel || ::File.basename(new_resource.binary) + '.php.net'}/rest/r/#{new_resource.package_name.downcase}/allreleases.xml"
     versions_response = Chef::HTTP.new(base_url).get(package_version_url)
 
     require 'nokogiri'
@@ -162,18 +158,23 @@ action_class do
     rows = doc.xpath('//r')
     rows.each do |r|
       next unless r.at_xpath('.//s').content == new_resource.preferred_state
-      break r.at_xpath('.//v').content
+      return r.at_xpath('.//v').content
     end
+    raise "No #{new_resource.preferred_state} release found for #{new_resource.package_name}"
   end
 
   def install_package(name, version, **opts)
-    command = "printf \"\r\" | #{new_resource.binary} -d"
+    command = "#{new_resource.binary} -d"
     command << " preferred_state=#{new_resource.preferred_state}"
     command << " install -a#{expand_options(new_resource.options)}"
     command << ' -f' if opts[:force] # allows us to force a reinstall
-    command << " #{prefix_channel(new_resource.channel)}#{name}"
-    command << "-#{version}" if version && !version.empty?
-    pear_shell_out(command)
+    if new_resource.package_archive
+      command << " #{Shellwords.escape(new_resource.package_archive)}"
+    else
+      command << " #{prefix_channel(new_resource.channel)}#{name}"
+      command << "-#{version}" if version && !version.empty?
+    end
+    pear_shell_out(command, prompt: true)
     if pecl?
       manage_pecl_ini(name, :create, new_resource.directives, new_resource.zend_extensions,
                       new_resource.priority)
@@ -182,12 +183,12 @@ action_class do
   end
 
   def upgrade_package(name, version)
-    command = "printf \"\r\" | #{new_resource.binary} -d"
+    command = "#{new_resource.binary} -d"
     command << " preferred_state=#{new_resource.preferred_state}"
     command << " upgrade -a#{expand_options(new_resource.options)}"
     command << " #{prefix_channel(new_resource.channel)}#{name}"
     command << "-#{version}" if version && !version.empty?
-    pear_shell_out(command)
+    pear_shell_out(command, prompt: true)
     if pecl?
       manage_pecl_ini(name, :create, new_resource.directives, new_resource.zend_extensions,
                       new_resource.priority)
@@ -200,9 +201,14 @@ action_class do
     command << " #{expand_options(new_resource.options)}"
     command << " #{prefix_channel(new_resource.channel)}#{name}"
     command << "-#{version}" if version && !version.empty?
+    extension = pecl?
     pear_shell_out(command)
     disable_package(name)
-    manage_pecl_ini(name, :delete, nil, nil, nil) if pecl?
+    if extension
+      file "#{new_resource.ext_conf_dir}/#{name}.ini" do
+        action :delete
+      end
+    end
   end
 
   def enable_package(name)
@@ -213,15 +219,20 @@ action_class do
 
   def disable_package(name)
     execute "#{new_resource.disable_mod} #{name}" do
-      only_if { platform?('ubuntu') && ::File.exist?(new_resource.disable_mod) }
+      only_if { platform_family?('debian') && ::File.exist?(new_resource.disable_mod) }
     end
   end
 
-  def pear_shell_out(command)
-    p = shell_out!(command)
-    # pear/pecl commands return a 0 on failures...we'll grep for it
-    p.invalid! if p.stdout.split('\n').last =~ /^ERROR:.+/i
-    p
+  def pear_shell_out(command, prompt: false)
+    options = {}
+    options[:timeout] = new_resource.timeout if new_resource.timeout
+    options[:sensitive] = true if prompt
+    options[:input] = new_resource.answers.map { |answer| "#{answer}\n" }.join if prompt
+    result = shell_out!(command, **options)
+    # Some PEAR failures return zero and print an error before the summary.
+    raise "PEAR reported an error for #{new_resource.package_name}" if result.stdout.match?(/^\s*ERROR:/i)
+
+    result
   end
 
   def prefix_channel(channel)
@@ -229,7 +240,7 @@ action_class do
   end
 
   def removing_package?
-    new_resource.version.nil? || new_resource.version == @current_resource.version
+    current_resource.version && (new_resource.version.nil? || new_resource.version == current_resource.version)
   end
 
   def extension_dir
@@ -256,6 +267,10 @@ action_class do
   end
 
   def pecl?
+    return true if new_resource.channel == 'pecl.php.net' || ::File.basename(new_resource.binary).start_with?('pecl')
+
+    return false if new_resource.channel == 'pear.php.net'
+
     @pecl ||=
       begin
         # search as a pear first since most 3rd party channels will report pears as pecls!
