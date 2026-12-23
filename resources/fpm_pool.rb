@@ -24,6 +24,11 @@ unified_mode true
 provides :php_fpm_pool
 
 property :additional_config, Hash, default: {}
+property :catch_workers_output, [true, false]
+property :listen_backlog, Integer, callbacks: { 'must be positive or -1' => proc { |n| n.positive? || n == -1 } }
+property :request_terminate_timeout, String, regex: /\A(?:0|[1-9]\d*[smhd]?)\z/
+property :request_slowlog_timeout, String, regex: /\A(?:0|[1-9]\d*[smhd]?)\z/
+property :slowlog, String, regex: %r{\A/[^\r\n]+\z}
 property :chdir, String, default: '/'
 property :default_conf, String, default: lazy { php_fpm_default_conf }
 property :fpm_package, String, default: lazy { php_fpm_package }
@@ -58,6 +63,11 @@ action :install do
     raise ArgumentError, 'process_idle_timeout requires the ondemand process manager'
   end
 
+  config = pool_config
+  if new_resource.request_slowlog_timeout && new_resource.request_slowlog_timeout != '0' && config['slowlog'].to_s.empty?
+    raise ArgumentError, 'request_slowlog_timeout requires slowlog'
+  end
+
   # Ensure the FPM package is installed, and the service is registered
   install_fpm_package
   register_fpm_service
@@ -76,7 +86,7 @@ action :install do
 
   # I wanted to have this as a function in itself, but doing this seems to
   # break testing suites?
-  template "#{new_resource.pool_dir}/#{new_resource.pool_name}.conf" do
+  template pool_path do
     source new_resource.pool_template
     action :create
     cookbook new_resource.pool_cookbook
@@ -96,7 +106,7 @@ action :install do
       fpm_pool_min_spare_servers: new_resource.min_spare_servers,
       fpm_pool_max_spare_servers: new_resource.max_spare_servers,
       fpm_pool_chdir: new_resource.chdir,
-      fpm_pool_additional_config: new_resource.additional_config
+      fpm_pool_additional_config: config
     )
     notifies :restart, "service[#{new_resource.service}]", :delayed
   end
@@ -106,12 +116,29 @@ action :uninstall do
   # Ensure the FPM package is installed, and the service is registered
   register_fpm_service
   # Delete the FPM pool.
-  file "#{new_resource.pool_dir}/#{new_resource.pool_name}.conf" do
+  file pool_path do
     action :delete
   end
 end
 
 action_class do
+  def pool_path
+    ::File.join(new_resource.pool_dir, "#{new_resource.pool_name}.conf")
+  end
+
+  def pool_config
+    config = {
+      'listen.backlog' => new_resource.listen_backlog,
+      'request_terminate_timeout' => new_resource.request_terminate_timeout,
+      'request_slowlog_timeout' => new_resource.request_slowlog_timeout,
+      'slowlog' => new_resource.slowlog,
+    }.compact
+    unless new_resource.catch_workers_output.nil?
+      config['catch_workers_output'] = new_resource.catch_workers_output ? 'yes' : 'no'
+    end
+    new_resource.additional_config.transform_keys(&:to_s).merge(config)
+  end
+
   def install_fpm_package
     # Install the FPM package for this platform, if it's available
     # Fail the run if it's an unsupported OS (FPM package name not populated)
@@ -121,6 +148,8 @@ action_class do
     package new_resource.fpm_package do
       action :install
     end
+
+    return if ::File.expand_path(new_resource.default_conf) == ::File.expand_path(pool_path)
 
     file new_resource.default_conf do
       action :delete

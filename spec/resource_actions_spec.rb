@@ -44,6 +44,7 @@ describe 'PHP custom resource actions' do
       end
     end
 
+    it { is_expected.to delete_file('/etc/php-test/default.conf') }
     it { is_expected.to install_package('php-fpm') }
     it { is_expected.to create_template('/etc/php-test/www.conf') }
     it { is_expected.to enable_service('php-fpm') }
@@ -320,6 +321,53 @@ end
 describe 'FPM worker settings' do
   step_into :php_fpm_pool
   platform 'ubuntu', '22.04'
+
+  context 'when managing the default pool in place' do
+    recipe do
+      php_fpm_pool 'www' do
+        pool_dir '/etc/php-test'
+        default_conf '/etc/php-test/www.conf'
+      end
+    end
+
+    it { is_expected.not_to delete_file('/etc/php-test/www.conf') }
+    it { is_expected.to create_template('/etc/php-test/www.conf') }
+    it { is_expected.not_to render_file('/etc/php-test/www.conf').with_content(/listen\.backlog|request_terminate_timeout|catch_workers_output|slowlog/) }
+  end
+
+  context 'with pool diagnostics and overload controls' do
+    recipe do
+      php_fpm_pool 'app' do
+        pool_dir '/etc/php-test'
+        listen_backlog 512
+        request_terminate_timeout '2m'
+        catch_workers_output false
+        request_slowlog_timeout '5s'
+        slowlog '/var/log/php-fpm/slow.log'
+        additional_config 'ping.path' => '/ping'
+      end
+    end
+
+    it 'keeps explicit false and additional settings' do
+      config = '/etc/php-test/app.conf'
+      is_expected.to render_file(config).with_content('listen.backlog = 512')
+      is_expected.to render_file(config).with_content('request_terminate_timeout = 2m')
+      is_expected.to render_file(config).with_content('catch_workers_output = no')
+      is_expected.to render_file(config).with_content('request_slowlog_timeout = 5s')
+      is_expected.to render_file(config).with_content('slowlog = /var/log/php-fpm/slow.log')
+      is_expected.to render_file(config).with_content('ping.path = /ping')
+    end
+  end
+
+  context 'when slow logging has no destination' do
+    recipe do
+      php_fpm_pool 'app' do
+        request_slowlog_timeout '2s'
+      end
+    end
+
+    it { expect { chef_run }.to raise_error(/requires slowlog/) }
+  end
 
   context 'on demand' do
     recipe do
