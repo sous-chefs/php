@@ -5,6 +5,14 @@ This file is used to list changes made in each version of the PHP cookbook.
 Standardise files with files in sous-chefs/repo-management
 Standardise files with files in sous-chefs/repo-management
 
+## [11.1.0](https://github.com/sous-chefs/php/compare/v11.0.0...v11.1.0) (2026-12-23)
+
+
+### Features
+
+* answer PECL prompts and configure FPM worker lifecycles ([#407](https://github.com/sous-chefs/php/issues/407)) ([29767bf](https://github.com/sous-chefs/php/commit/29767bfba27182de980952b107080aac92d07575))
+* configure FPM queueing and worker diagnostics ([#409](https://github.com/sous-chefs/php/issues/409)) ([e659e4f](https://github.com/sous-chefs/php/commit/e659e4f26ff6c92b41cd098c1afac0ad9b33f806))
+
 ## [11.0.0](https://github.com/sous-chefs/php/compare/v10.4.0...v11.0.0) (2026-11-13)
 
 
