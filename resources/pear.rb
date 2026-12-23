@@ -20,11 +20,14 @@
 # limitations under the License.
 #
 
+require 'shellwords'
+
 unified_mode true
 provides :php_pear
 
 property :package_name, String, name_property: true
 property :version, [String, nil]
+property :package_archive, String, regex: %r{\A/}
 property :channel, String
 property :options, String
 property :answers, Array, default: [''], sensitive: true
@@ -165,8 +168,12 @@ action_class do
     command << " preferred_state=#{new_resource.preferred_state}"
     command << " install -a#{expand_options(new_resource.options)}"
     command << ' -f' if opts[:force] # allows us to force a reinstall
-    command << " #{prefix_channel(new_resource.channel)}#{name}"
-    command << "-#{version}" if version && !version.empty?
+    if new_resource.package_archive
+      command << " #{Shellwords.escape(new_resource.package_archive)}"
+    else
+      command << " #{prefix_channel(new_resource.channel)}#{name}"
+      command << "-#{version}" if version && !version.empty?
+    end
     pear_shell_out(command, prompt: true)
     if pecl?
       manage_pecl_ini(name, :create, new_resource.directives, new_resource.zend_extensions,
@@ -261,6 +268,8 @@ action_class do
 
   def pecl?
     return true if new_resource.channel == 'pecl.php.net' || ::File.basename(new_resource.binary).start_with?('pecl')
+
+    return false if new_resource.channel == 'pear.php.net'
 
     @pecl ||=
       begin

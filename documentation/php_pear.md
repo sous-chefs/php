@@ -115,3 +115,11 @@ end
 An explicit upgrade version takes precedence over the release feed. An upgrade
 without a matching release fails before installation. Removal skips missing
 packages and deletes the PECL configuration without enabling the extension.
+
+## Verified local archives
+
+For `:install` and `:reinstall`, set `package_archive` to an absolute path to a
+PEAR or PECL tarball. Fetch it with a checksum-verified `remote_file` first.
+Use the package name and version from the archive for installed-version checks.
+Set `channel 'pear.php.net'` or `channel 'pecl.php.net'` to avoid package search.
+Pass `options '--offline'` when dependencies are already installed.

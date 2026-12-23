@@ -14,6 +14,11 @@ if os[:name] == 'centos' && [7, 8, 9, 10].include?(os[:release].to_i)
   end
 end
 
+describe command('pear list -c pear.php.net') do
+  its('exit_status') { should eq 0 }
+  its('stdout') { should match /^HTTP2\s+1\.1\.2\s+stable/i }
+end
+
 describe command('pear list-channels') do
   its('stdout') { should match(/pear\.php\.net/) }
   its('stdout') { should match(/pecl\.php\.net/) }

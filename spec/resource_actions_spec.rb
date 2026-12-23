@@ -351,3 +351,38 @@ describe 'FPM worker settings' do
     it { expect { chef_run }.to raise_error(/requires the ondemand/) }
   end
 end
+
+describe 'local PEAR archives' do
+  platform 'ubuntu', '22.04'
+  step_into :php_pear
+
+  recipe do
+    php_pear 'HTTP2' do
+      package_archive '/var/cache/PEAR packages/HTTP2-1.1.2.tgz'
+      version '1.1.2'
+      channel 'pear.php.net'
+      options '--offline'
+    end
+  end
+
+  before do
+    allow_any_instance_of(Chef::Resource).to receive(:shell_out).and_return(double(stdout: installed))
+  end
+
+  let(:installed) { 'Installed packages:' }
+
+  it 'installs the archive without searching for the package' do
+    expect_any_instance_of(Chef::Provider).not_to receive(:shell_out)
+    expect_any_instance_of(Chef::Provider).to receive(:shell_out!).with('pear -d preferred_state=stable install -a --offline /var/cache/PEAR\ packages/HTTP2-1.1.2.tgz', hash_including(sensitive: true)).and_return(double(stdout: 'ok'))
+    chef_run
+  end
+
+  context 'when the archive version is already installed' do
+    let(:installed) { "Installed packages:\nHTTP2 1.1.2 stable\n" }
+
+    it 'skips installation' do
+      expect_any_instance_of(Chef::Provider).not_to receive(:shell_out!)
+      chef_run
+    end
+  end
+end
