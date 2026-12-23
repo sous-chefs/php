@@ -96,3 +96,22 @@ php_pear 'YAML' do
   action :install
 end
 ```
+
+## Answering extension prompts
+
+Provide one `answers` entry per prompt, in order. Empty strings accept the
+default. Installation, reinstallation and upgrade send these values on standard
+input. The default is a single blank answer. Set `timeout` in positive seconds
+to control install, upgrade and uninstall commands.
+
+```ruby
+php_pear 'redis' do
+  binary 'pecl'
+  answers ['yes', '', 'no']
+  timeout 900
+end
+```
+
+An explicit upgrade version takes precedence over the release feed. An upgrade
+without a matching release fails before installation. Removal skips missing
+packages and deletes the PECL configuration without enabling the extension.

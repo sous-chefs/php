@@ -152,7 +152,7 @@ describe 'PHP custom resource actions' do
     it { is_expected.to install_build_essential('') }
 
     it 'runs the PEAR installer for the requested package' do
-      expect_any_instance_of(Chef::Provider).to receive(:shell_out!).with(/pear.* install .*Example/).and_return(double('pear', stdout: ''))
+      expect_any_instance_of(Chef::Provider).to receive(:shell_out!).with(/pear.* install .*Example/, hash_including(input: "\n")).and_return(double('pear', stdout: ''))
       chef_run
     end
   end
@@ -200,7 +200,7 @@ describe 'PHP custom resource actions' do
     end
 
     it 'forces the requested version to be reinstalled' do
-      expect_any_instance_of(Chef::Provider).to receive(:shell_out!).with(/pear.* install .* -f.*Example-1\.0\.0/).and_return(double('pear', stdout: ''))
+      expect_any_instance_of(Chef::Provider).to receive(:shell_out!).with(/pear.* install .* -f.*Example-1\.0\.0/, hash_including(input: "\n")).and_return(double('pear', stdout: ''))
       chef_run
     end
   end
@@ -223,8 +223,131 @@ describe 'PHP custom resource actions' do
     end
 
     it 'upgrades to the current stable version' do
-      expect_any_instance_of(Chef::Provider).to receive(:shell_out!).with(/pear.* upgrade .*Example-2\.0\.0/).and_return(double('pear', stdout: ''))
+      expect_any_instance_of(Chef::Provider).to receive(:shell_out!).with(/pear.* upgrade .*Example-2\.0\.0/, hash_including(input: "\n")).and_return(double('pear', stdout: ''))
       chef_run
     end
+  end
+end
+
+describe 'PEAR lifecycle' do
+  platform 'ubuntu', '22.04'
+  step_into :php_pear
+
+  let(:installed) { "Installed packages:\nExample 1.0.0 stable\n" }
+
+  before do
+    allow_any_instance_of(Chef::Resource).to receive(:shell_out).and_return(double(stdout: installed))
+    allow_any_instance_of(Chef::Provider).to receive(:shell_out).and_return(double(stdout: installed))
+  end
+
+  context 'with an installed composite version' do
+    let(:installed) { "Installed packages:\nExample 1.0.0/(1.0.0 stable)\n" }
+
+    recipe do
+      php_pear 'Example' do
+        version '1.0.0'
+        action :upgrade
+      end
+    end
+
+    it 'recognizes the installed version and skips an unnecessary upgrade' do
+      expect_any_instance_of(Chef::Provider).not_to receive(:shell_out!)
+      chef_run
+    end
+  end
+
+  context 'with a pinned upgrade' do
+    recipe do
+      php_pear 'Example' do
+        version '2.0.0'
+        answers ['yes', '', 'no']
+        timeout 120
+        action :upgrade
+      end
+    end
+
+    it 'sends answers on stdin and honours the timeout without consulting the registry' do
+      expect_any_instance_of(Chef::HTTP).not_to receive(:get)
+      expect_any_instance_of(Chef::Provider).to receive(:shell_out!).with(/upgrade .*Example-2\.0\.0/, input: "yes\n\nno\n", timeout: 120, sensitive: true).and_return(double(stdout: 'ok'))
+      chef_run
+    end
+
+    it 'catches errors before a trailing summary' do
+      allow_any_instance_of(Chef::Provider).to receive(:shell_out!).and_return(double(stdout: "start\nERROR: failed\nfinished"))
+      expect { chef_run }.to raise_error(/PEAR reported an error/)
+    end
+  end
+
+  context 'when no release matches' do
+    recipe do
+      php_pear 'Example' do
+        action :upgrade
+      end
+    end
+
+    it 'fails before passing invalid versions to upgrade' do
+      allow_any_instance_of(Chef::HTTP).to receive(:get).and_return('<a><r><s>alpha</s><v>2</v></r></a>')
+      expect { chef_run }.to raise_error(/No stable release/)
+    end
+  end
+
+  context 'when removing a PECL module' do
+    recipe do
+      php_pear 'Example' do
+        binary 'pecl'
+        ext_conf_dir '/etc/php-test'
+        action :remove
+      end
+    end
+
+    it 'deletes the extension ini without enabling it' do
+      expect_any_instance_of(Chef::Provider).to receive(:shell_out!).with(/pecl uninstall/).and_return(double(stdout: 'ok'))
+      is_expected.to delete_file('/etc/php-test/Example.ini')
+      is_expected.not_to run_execute(/phpenmod/)
+    end
+
+    context 'when already absent' do
+      let(:installed) { 'Installed packages:' }
+
+      it 'does not uninstall again' do
+        expect_any_instance_of(Chef::Provider).not_to receive(:shell_out!)
+        chef_run
+      end
+    end
+  end
+end
+
+describe 'FPM worker settings' do
+  step_into :php_fpm_pool
+  platform 'ubuntu', '22.04'
+
+  context 'on demand' do
+    recipe do
+      php_fpm_pool 'app' do
+        pool_dir '/etc/php-test'
+        process_manager 'ondemand'
+        listen_mode '0660'
+        max_requests 0
+        process_idle_timeout '30s'
+      end
+    end
+
+    it 'renders socket mode and worker settings without dynamic parameters' do
+      config = '/etc/php-test/app.conf'
+      is_expected.to render_file(config).with_content('listen.mode = 0660')
+      is_expected.to render_file(config).with_content('pm.max_requests = 0')
+      is_expected.to render_file(config).with_content('pm.process_idle_timeout = 30s')
+      is_expected.not_to render_file(config).with_content(/pm\.start_servers/)
+    end
+  end
+
+  context 'with a dynamic pool' do
+    recipe do
+      php_fpm_pool 'app' do
+        process_idle_timeout '30s'
+      end
+    end
+
+    it { expect { chef_run }.to raise_error(/requires the ondemand/) }
   end
 end
