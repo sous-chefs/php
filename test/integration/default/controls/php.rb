@@ -16,3 +16,19 @@ control 'php-default' do
     its('stdout') { should cmp 'GPC' }
   end
 end
+
+control 'php-fpm-pool' do
+  title 'FPM accepts the worker diagnostics and queue settings'
+
+  describe file('/etc/php-fpm.d/test-pool.conf') do
+    its('content') { should include 'listen.backlog = 512' }
+    its('content') { should include 'request_terminate_timeout = 2m' }
+    its('content') { should include 'catch_workers_output = yes' }
+    its('content') { should include 'request_slowlog_timeout = 5s' }
+    its('content') { should include 'slowlog = /var/log/php-fpm-test-slow.log' }
+  end
+
+  describe command('php-fpm -t') do
+    its('exit_status') { should eq 0 }
+  end
+end

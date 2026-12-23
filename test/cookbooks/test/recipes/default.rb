@@ -15,7 +15,13 @@ if platform?('centos') && [7, 8, 9, 10].include?(node['platform_version'].to_i)
 end
 
 # Create a test pool
-php_fpm_pool 'test-pool'
+php_fpm_pool 'test-pool' do
+  listen_backlog 512
+  request_terminate_timeout '2m'
+  catch_workers_output true
+  request_slowlog_timeout '5s'
+  slowlog '/var/log/php-fpm-test-slow.log'
+end
 
 # Add PEAR channel
 php_pear_channel 'pear.php.net' do

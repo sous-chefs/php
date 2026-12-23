@@ -95,3 +95,26 @@ php_fpm_pool 'background' do
   process_idle_timeout '30s'
 end
 ```
+
+## Queue limits and worker diagnostics
+
+Set `listen_backlog` to a positive queue length or `-1`. Use
+`request_terminate_timeout` to stop a worker serving a long request.
+Pair `request_slowlog_timeout` with an absolute `slowlog` path to record
+a backtrace before that limit. Both timeouts accept seconds, a duration
+such as `5s` or `2m`, or `0` to disable the timer.
+Set `catch_workers_output` to direct worker stdout and stderr to the FPM error log.
+
+These options are omitted by default. When set, they take precedence over
+matching keys in `additional_config`. Managing the distribution's default
+pool in place now updates the file without first deleting it.
+
+```ruby
+php_fpm_pool 'api' do
+  listen_backlog 512
+  request_terminate_timeout '2m'
+  catch_workers_output true
+  request_slowlog_timeout '5s'
+  slowlog '/var/log/php-api-slow.log'
+end
+```
